@@ -1,0 +1,16 @@
+[Unit]
+Description=LADIS UPS USB status daemon
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/ladis-ups-daemon
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
