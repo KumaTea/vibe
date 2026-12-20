@@ -1,0 +1,8 @@
+[project]
+name = "xhs-relay"
+version = "0.1.0"
+description = "Passive CDP Xiaohongshu DM note link relay to Telegram"
+requires-python = ">=3.11"
+dependencies = [
+    "websockets>=14.0",
+]
