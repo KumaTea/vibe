@@ -1,6 +1,6 @@
 import math
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -167,3 +167,91 @@ class LedgerSnapshot(SnapshotModel):
         if timestamp is None:
             raise ValueError("Invalid ledger bound")
         return timestamp
+
+
+def parse_calendar_date(value: object) -> str | None:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
+
+
+class UsageSummary(SnapshotModel):
+    lifetime_total: float | None = None
+    peak_daily: float | None = None
+    current_streak_days: int | None = None
+    longest_streak_days: int | None = None
+
+    @field_validator("lifetime_total", "peak_daily")
+    @classmethod
+    def valid_float(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        num = numeric(value)
+        if num is None or num < 0:
+            raise ValueError("Invalid usage summary number")
+        return num
+
+    @field_validator("current_streak_days", "longest_streak_days")
+    @classmethod
+    def valid_streak(cls, value: int | None) -> int | None:
+        if value is None:
+            return None
+        if type(value) is not int or value < 0:
+            raise ValueError("Invalid streak count")
+        return value
+
+
+class DailyUsageSnapshot(SnapshotModel):
+    unit: Literal["tokens", "credits"]
+    daily: dict[str, float] = Field(default_factory=dict)
+    coverage_start: str | None = None
+    summary: UsageSummary | None = None
+
+    @field_validator("coverage_start")
+    @classmethod
+    def valid_coverage_start(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = parse_calendar_date(value)
+        if parsed is None:
+            raise ValueError("Invalid coverage_start date")
+        return parsed
+
+    @field_validator("daily", mode="before")
+    @classmethod
+    def normalize_daily(cls, value: object) -> dict[str, float]:
+        if isinstance(value, list):
+            # Support loading persisted [{date, value}] arrays from disk cache
+            mapping: dict[str, float] = {}
+            for item in value:
+                if not isinstance(item, dict):
+                    raise ValueError("Invalid daily entry")
+                day = parse_calendar_date(item.get("date"))
+                num = numeric(item.get("value"))
+                if day is None or num is None or num < 0:
+                    raise ValueError("Invalid daily entry values")
+                if num > 0:
+                    mapping[day] = num
+            return mapping
+        if not isinstance(value, dict):
+            raise ValueError("Invalid daily mapping")
+        cleaned: dict[str, float] = {}
+        for raw_day, raw_val in value.items():
+            day = parse_calendar_date(raw_day)
+            num = numeric(raw_val)
+            if day is None or num is None or num < 0:
+                raise ValueError("Invalid daily usage entry")
+            if num > 0:
+                cleaned[day] = num
+        return cleaned
+
+    def public_daily(self, start_date: date, end_date: date) -> list[dict]:
+        start_s, end_s = start_date.isoformat(), end_date.isoformat()
+        return [
+            {"date": day, "value": round(val, 4) if self.unit == "credits" else int(round(val))}
+            for day, val in sorted(self.daily.items())
+            if start_s <= day <= end_s and val > 0
+        ]

@@ -1,0 +1,126 @@
+# 万象拼音 Base 用户补丁（对齐万象 18.4.1，复制到 %APPDATA%\Rime\wanxiang.custom.yaml 使用）
+# 所有改动仅在用户补丁中生效，不改万象本体文件，可安全配合 wanxiang-tools 更新。
+patch:
+  speller/algebra:
+    __patch:
+      - wanxiang_algebra:/base/小鹤双拼
+      - wanxiang_algebra:/26jian
+
+  # 自定义中文固定词典（如暂不需要可注释以下两行；将 custom_zh.dict.example.yaml 重命名为 custom_zh.dict.yaml）
+  translator/packs/+:
+    - custom_zh
+
+  # 挂载自定义英文驼峰专有词库 custom_en（内部 import_tables: [dicts/en]，保留原 en.userdb 词频记忆）
+  wanxiang_english/dictionary: custom_en
+  wanxiang_english/prism: custom_en
+
+  # 每页候选数量（占用主键盘 1-9，释放 0 给临时单字模式）
+  menu/page_size: 9
+
+  # === 自定义调优：解除 ` / \ 劫持 + 取消破折号 + 数字后标点直出 + 0 切单字 + 精简模块 ===
+  # 1. 从编码字母表中移除 ` / \ 与 0（使 ` / \ 直接上屏并结束当句，0 释放给单字模式切换而非第 4 声）
+  speller/alphabet: zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA123456789;
+  speller/initials: zyxwvutsrqponmlkjihgfedcbaZYXWVUTSRQPONMLKJIHGFEDCBA
+  super_processor/enable_tone_fallback: false
+
+  # 1b. 0 键单字模式（lua/single_char_toggle.lua）退出行为配置
+  single_char_toggle:
+    exit_on_select: true      # 选完当前字立即退出单字模式（含长句中局部选字）
+    exit_on_input: false      # 进入单字模式后继续输入字母是否退出
+    exit_on_backspace: false  # 进入单字模式后按退格键是否退出
+
+  # 2. 标点设置：仅数字后 . : 直接上屏半角（数字后 , 保持中文全角 ，）；
+  #    ` 直接上屏（取消复选框）；_ 原样输出 _（取消破折号 ——）；清空 /xxx 符号表
+  #    （half_shape 中 / 默认已为 /，\ 默认已为 、，其他标点完全保持原样）
+  punctuator/digit_separators: ".:"
+  punctuator/digit_separator_action: commit
+  "punctuator/half_shape/`": "`"
+  "punctuator/half_shape/_": "_"
+  "punctuator/full_shape/_": "_"
+  punctuator/symbols: {}
+
+  # 3. 禁用 super_processor 中的单字母+/ 快符拦截（空串会回退默认，需用永不匹配模式）
+  #    同时将 paired_symbols / wanxiang_english / wanxiang_lookup 的触发符改为不可键入字符，
+  #    避免 super_filter / super_sequence 在 punctuator 推入 \ 后截胡候选项、阻止「当句+、」自动上屏
+  quick_symbol_text/trigger: "^__DISABLED__$"
+  paired_symbols/trigger: "⌘"
+  wanxiang_english/trigger: "⌘"
+  wanxiang_lookup/key: "⌘"
+
+  # 4. 时间触发仅保留 o 前缀，移除 / 前缀
+  key_binder/shijian_keys: ["o"]
+
+  # 5. 移除 ` 反查、/ 系列、R 金额大写、V 计算器正则识别，保留 U/N/email/url 等其余功能
+  recognizer/patterns:
+    unicode: "^U([0-9A-Fa-f]*|[xXhH][0-9A-Fa-f]*|[dD][0-9]*|[bB][01]*|[oO][0-7]*|0[xX][0-9A-Fa-f]*|0[dD][0-9]*|0[bB][01]*|0[oO][0-7]*|\\+[0-9A-Fa-f]*|c.*)$"
+    sjc: "^orc\\d+[-+=op]?$"
+    yr1: "^N0[1-9]?0?[1-9]?"
+    yr2: "^N1[02]?0?[1-9]?"
+    yr3: "^N0[1-9]?[1-2]?[1-9]?"
+    yr4: "^N1[02]?[1-2]?[1-9]?"
+    yr5: "^N0[1-9]?3?[01]?"
+    yr6: "^N1[02]?3?[01]?"
+    nyr1: "^N19?[0-9]?[0-9]?[0-1]?[0-9]?[0-9]?[0-9]?"
+    nyr2: "^N20?[0-9]?[0-9]?[0-1]?[0-9]?[0-9]?[0-9]?"
+    nyr_diff: "^N(19|20)[0-9]{6}-[0-9]{0,8}$"
+    email: "^[A-Za-z][-_.0-9A-Za-z]*@.*$"
+    url: "^(www[.]|https?:|ftp[.:]|mailto:|file:).*$"
+
+  # 6. 精简减负并对齐万象 18.4.1（user_predict 替代旧 context_reorder；挂入 0 键单字模式；停用反查、/ 系列、R/V）
+  schema/dependencies:
+    - wanxiang_mixedcode
+    - wanxiang_english
+    - wanxiang_abbrev
+    - wanxiang_phrase
+
+  engine/processors:
+    - lua_processor@*single_char_toggle*P
+    - lua_processor@*wanxiang.super_processor
+    - lua_processor@*wanxiang.unicode_conversion*P
+    - lua_processor@*wanxiang.user_predict*P
+    - lua_processor@*wanxiang.super_english*P
+    - lua_processor@*wanxiang.partial_commit
+    - lua_processor@*wanxiang.super_sequence*P
+    - lua_processor@*wanxiang.super_tips
+    - ascii_composer
+    - recognizer
+    - key_binder
+    - lua_processor@*wanxiang.key_binder
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+
+  engine/segmentors:
+    - ascii_segmentor
+    - matcher
+    - abc_segmentor
+    - punct_segmentor
+    - fallback_segmentor
+
+  engine/translators:
+    - lua_translator@*wanxiang.user_predict*T
+    - punct_translator
+    - script_translator
+    - lua_translator@*wanxiang.shijian
+    - lua_translator@*wanxiang.unicode_conversion*T
+    - lua_translator@*wanxiang.super_english*T
+    - table_translator@wanxiang_mixedcode
+
+  engine/filters:
+    - lua_filter@*wanxiang.charset_filter
+    - lua_filter@*wanxiang.auto_phrase
+    - lua_filter@*wanxiang.custom_phrase
+    - lua_filter@*wanxiang.user_predict*F
+    - lua_filter@*wanxiang.super_comment_preedit
+    - simplifier@s2t
+    - simplifier@s2hk
+    - simplifier@s2tw
+    - simplifier@emoji
+    - lua_filter@*wanxiang.super_replacer
+    - lua_filter@*wanxiang.super_english*F
+    - lua_filter@*wanxiang.super_filter
+    - lua_filter@*wanxiang.super_sequence*F
+    - lua_filter@*single_char_toggle*F
+    - uniquifier

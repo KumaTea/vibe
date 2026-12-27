@@ -61,11 +61,14 @@ class WindowedConfig(NamedProvider):
 class GeminiConfig(WindowedConfig):
     snapshot_source: Literal["swr_cli", "manual_local", "disabled"] = "swr_cli"
     manual_snapshot_path: Path = Path("data/gemini-snapshot.json")
+    usage_manual_path: Path = Path("data/gemini-usage.json")
+    usage_local_conversations_dir: Path | None = None
 
 
 class ClaudeConfig(NamedProvider):
     error_title: str
     error_description: str
+    usage_archive_path: Path = Path("data/claude-usage.json")
 
     @field_validator("error_title", "error_description")
     @classmethod
@@ -95,18 +98,26 @@ class Providers(ConfigModel):
 
 
 ProviderTTL = Annotated[int, Field(strict=True, ge=60, le=86400)]
+DailyUsageTTL = Annotated[int, Field(strict=True, ge=86400, le=604800)]
 
 
 class TTLs(ConfigModel):
-    chatgpt: ProviderTTL = 300
-    gemini: ProviderTTL = 600
-    workbuddy: ProviderTTL = 300
+    chatgpt: ProviderTTL = 900
+    gemini: ProviderTTL = 1800
+    workbuddy: ProviderTTL = 900
     workbuddy_usage: Annotated[int, Field(strict=True, ge=300, le=604800)] = 1800
+
+
+class UsageTTLs(ConfigModel):
+    chatgpt: DailyUsageTTL = 86400
+    workbuddy: DailyUsageTTL = 86400
 
 
 class CacheConfig(ConfigModel):
     disk_path: Path = Path("data/cache.json")
+    usage_disk_path: Path = Path("data/usage-cache.json")
     ttls: TTLs = Field(default_factory=TTLs)
+    usage_ttls: UsageTTLs = Field(default_factory=UsageTTLs)
 
 
 class Settings(ConfigModel):

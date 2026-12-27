@@ -3,11 +3,16 @@
   "listen_port": 18765,
   "cache": {
     "disk_path": "data/cache.json",
+    "usage_disk_path": "data/usage-cache.json",
     "ttls": {
-      "chatgpt": 300,
-      "gemini": 600,
-      "workbuddy": 300,
+      "chatgpt": 900,
+      "gemini": 1800,
+      "workbuddy": 900,
       "workbuddy_usage": 1800
+    },
+    "usage_ttls": {
+      "chatgpt": 86400,
+      "workbuddy": 86400
     }
   },
   "cors_origins": [
@@ -27,12 +32,15 @@
       "renewal_date": null,
       "renewal_cycle": "monthly",
       "snapshot_source": "swr_cli",
-      "manual_snapshot_path": "data/gemini-snapshot.json"
+      "manual_snapshot_path": "data/gemini-snapshot.json",
+      "usage_manual_path": "data/gemini-usage.json",
+      "usage_local_conversations_dir": null
     },
     "claude": {
       "name": "Claude",
       "error_title": "账号已被封禁",
-      "error_description": "当前 Claude 账号已停用，无法获取额度信息。"
+      "error_description": "当前 Claude 账号已停用，无法获取额度信息。",
+      "usage_archive_path": "data/claude-usage.json"
     },
     "workbuddy": {
       "name": "WorkBuddy",

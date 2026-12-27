@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from backend.cache import QuotaCache
 from backend.config import ConfigError, Settings, load_settings
 from backend.models import utc_string
 from backend.providers import chatgpt, gemini, workbuddy
+from backend.usage_cache import UsageCache
 
 
 DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -34,7 +36,8 @@ class SPAFiles(StaticFiles):
 
 
 def create_app(settings: Settings | None = None, *, dist: Path = DIST, fetchers: dict | None = None,
-               now: Callable | None = None, elapsed: Callable | None = None) -> FastAPI:
+               usage_fetchers: dict | None = None, now: Callable | None = None,
+               elapsed: Callable | None = None) -> FastAPI:
     settings = settings or load_settings()
     if fetchers is None:
         fetchers = {
@@ -43,17 +46,27 @@ def create_app(settings: Settings | None = None, *, dist: Path = DIST, fetchers:
             "workbuddy": lambda: workbuddy.fetch_balance(settings.providers.workbuddy),
             "workbuddy_usage": workbuddy.fetch_usage,
         }
+    if usage_fetchers is None:
+        usage_fetchers = {
+            "chatgpt": chatgpt.fetch_usage,
+            "workbuddy": lambda existing, fetched_at: workbuddy.fetch_daily_usage(
+                existing, fetched_at, days=365,
+            ),
+        }
     clock = now if now is not None else lambda: datetime.now(UTC)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         cache = QuotaCache(settings, fetchers, now=clock, **({"elapsed": elapsed} if elapsed else {}))
         cache.load()
+        usage_cache = UsageCache(settings, usage_fetchers, now=clock, **({"elapsed": elapsed} if elapsed else {}))
+        usage_cache.load()
         app.state.quota_cache = cache
+        app.state.usage_cache = usage_cache
         try:
             yield
         finally:
-            await cache.close()
+            await asyncio.gather(cache.close(), usage_cache.close())
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.router.redirect_slashes = False
@@ -62,6 +75,10 @@ def create_app(settings: Settings | None = None, *, dist: Path = DIST, fetchers:
     @app.get("/api/quota")
     async def quota(request: Request):
         return JSONResponse(request.app.state.quota_cache.quota(), headers=NO_STORE)
+
+    @app.get("/api/usage")
+    async def usage(request: Request):
+        return JSONResponse(request.app.state.usage_cache.usage(), headers=NO_STORE)
 
     @app.get("/api/health")
     async def health():

@@ -3,7 +3,7 @@ import json
 import logging
 import os
 import re
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -11,7 +11,10 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from backend.config import WorkBuddyConfig
-from backend.models import BalanceSnapshot, BonusCredits, LedgerSnapshot, MonthlyBase, WORKBUDDY_PLANS, utc_string
+from backend.models import (
+    BalanceSnapshot, BonusCredits, DailyUsageSnapshot, LedgerSnapshot, MonthlyBase,
+    WORKBUDDY_PLANS, parse_calendar_date, utc_string,
+)
 from backend.providers.common import SignInRequired, read_json_bytes
 
 
@@ -59,24 +62,34 @@ def billing_headers(path: Path) -> dict[str, str]:
 
 
 class Billing:
-    def __init__(self, client: httpx.AsyncClient):
+    def __init__(self, client: httpx.AsyncClient, *, pace_seconds: float = 0.0):
         self.client = client
+        self.pace_seconds = pace_seconds
+        self._requests = 0
 
     async def post(self, endpoint: str, body: dict) -> dict:
-        async with self.client.stream("POST", "/billing/meter/" + endpoint, json=body) as response:
-            if response.status_code in (401, 403):
-                raise SignInRequired
-            if response.status_code != 200:
-                raise ValueError("Billing request failed")
-            raw = bytearray()
-            async for chunk in response.aiter_bytes(chunk_size=65536):
-                raw.extend(chunk)
-                if len(raw) > 8 * 1024 * 1024:
-                    raise ValueError("Billing response exceeds size limit")
-        result = json.loads(raw, parse_float=Decimal)
-        if type(result["code"]) is not int or result["code"] != 0 or not isinstance(result["data"], dict):
-            raise ValueError("Invalid billing response")
-        return result["data"]
+        if self.pace_seconds > 0 and self._requests > 0:
+            await asyncio.sleep(self.pace_seconds)
+        self._requests += 1
+        for attempt in range(4):
+            async with self.client.stream("POST", "/billing/meter/" + endpoint, json=body) as response:
+                if response.status_code in (401, 403):
+                    raise SignInRequired
+                if response.status_code == 429 and attempt < 3:
+                    await asyncio.sleep(1.5 * (attempt + 1))
+                    continue
+                if response.status_code != 200:
+                    raise ValueError("Billing request failed")
+                raw = bytearray()
+                async for chunk in response.aiter_bytes(chunk_size=65536):
+                    raw.extend(chunk)
+                    if len(raw) > 8 * 1024 * 1024:
+                        raise ValueError("Billing response exceeds size limit")
+            result = json.loads(raw, parse_float=Decimal)
+            if type(result["code"]) is not int or result["code"] != 0 or not isinstance(result["data"], dict):
+                raise ValueError("Invalid billing response")
+            return result["data"]
+        raise ValueError("Billing request failed")
 
 
 def billing_client(headers: dict) -> httpx.AsyncClient:
@@ -262,6 +275,94 @@ async def ledger(billing: Billing, now: datetime) -> LedgerSnapshot:
     return LedgerSnapshot(total_credits=credits, window_start_at=utc_string(start), window_end_at=utc_string(end))
 
 
+async def daily_ledger_range(
+    billing: Billing, start: datetime, end: datetime, seen: set, totals: dict[str, Decimal],
+) -> None:
+    async def page(number: int):
+        data = await billing.post("get-user-request-usage", {
+            "startTime": start.strftime("%Y-%m-%d %H:%M:%S"),
+            "endTime": end.strftime("%Y-%m-%d %H:%M:%S"),
+            "pageNum": number, "pageSize": PAGE_SIZE,
+        })
+        return count(data["total"]), data["data"]
+
+    total, rows = await page(1)
+    if total >= LEDGER_CAP:
+        if start == end:
+            raise ValueError("Billing ledger exceeds single-second limit")
+        middle = start + ((end - start) // SECOND // 2) * SECOND
+        await daily_ledger_range(billing, start, middle, seen, totals)
+        await daily_ledger_range(billing, middle + SECOND, end, seen, totals)
+        return
+
+    for offset in range(0, max(1, total), PAGE_SIZE):
+        if offset:
+            reported, rows = await page(offset // PAGE_SIZE + 1)
+            if reported != total:
+                raise ValueError("Billing ledger totals changed")
+        if not isinstance(rows, list) or len(rows) != min(total - offset, PAGE_SIZE):
+            raise ValueError("Incomplete billing ledger page")
+        for row in rows:
+            req_id, req_time = row.get("requestId"), row.get("requestTime")
+            key = (req_id, req_time)
+            if not all(isinstance(value, str) and value for value in key) or key in seen:
+                raise ValueError("Billing ledger records missing or repeated")
+            seen.add(key)
+            day = parse_calendar_date(req_time[:10])
+            if day is None:
+                raise ValueError("Invalid billing ledger timestamp")
+            totals[day] = totals.get(day, Decimal(0)) + amount(row["credit"], allow_negative=True)
+
+
+async def daily_ledger(
+    billing: Billing,
+    now: datetime,
+    *,
+    existing: DailyUsageSnapshot | None = None,
+    existing_fetched_at: datetime | None = None,
+    days: int = 90,
+) -> DailyUsageSnapshot:
+    now_local = now.astimezone(BILLING_TIME).replace(microsecond=0)
+    today = now_local.date()
+    window_start = today - timedelta(days=days - 1)
+    fetch_start = window_start
+    if (
+        existing is not None
+        and existing.coverage_start is not None
+        and existing.coverage_start <= window_start.isoformat()
+        and existing_fetched_at is not None
+    ):
+        last_local = existing_fetched_at.astimezone(BILLING_TIME).date()
+        fetch_start = max(window_start, min(today, last_local - timedelta(days=1)))
+
+    seen: set = set()
+    fetched_totals: dict[str, Decimal] = {}
+    cursor = fetch_start
+    while cursor <= today:
+        chunk_end = min(cursor + timedelta(days=29), today)
+        start_dt = datetime(cursor.year, cursor.month, cursor.day, 0, 0, 0, tzinfo=BILLING_TIME)
+        end_dt = (
+            now_local
+            if chunk_end == today
+            else datetime(chunk_end.year, chunk_end.month, chunk_end.day, 23, 59, 59, tzinfo=BILLING_TIME)
+        )
+        await daily_ledger_range(billing, start_dt, end_dt, seen, fetched_totals)
+        cursor = chunk_end + timedelta(days=1)
+
+    window_start_s = window_start.isoformat()
+    fetch_start_s = fetch_start.isoformat()
+    today_s = today.isoformat()
+    merged: dict[str, float] = {}
+    if existing is not None:
+        for day, val in existing.daily.items():
+            if window_start_s <= day < fetch_start_s and val > 0:
+                merged[day] = val
+    for day, dec_val in fetched_totals.items():
+        if window_start_s <= day <= today_s and dec_val > Decimal(0):
+            merged[day] = float(dec_val)
+    return DailyUsageSnapshot(unit="credits", daily=merged, coverage_start=window_start_s)
+
+
 async def fetch_balance(config: WorkBuddyConfig) -> BalanceSnapshot:
     headers = await asyncio.to_thread(billing_headers, auth_path())
     now = datetime.now(UTC)
@@ -274,3 +375,21 @@ async def fetch_usage() -> LedgerSnapshot:
     now = datetime.now(UTC)
     async with asyncio.timeout(45), billing_client(headers) as client:
         return await ledger(Billing(client), now)
+
+
+async def fetch_daily_usage(
+    existing: DailyUsageSnapshot | None = None,
+    existing_fetched_at: datetime | None = None,
+    *,
+    days: int = 365,
+) -> DailyUsageSnapshot:
+    headers = await asyncio.to_thread(billing_headers, auth_path())
+    now = datetime.now(UTC)
+    async with asyncio.timeout(120), billing_client(headers) as client:
+        return await daily_ledger(
+            Billing(client, pace_seconds=0.25),
+            now,
+            existing=existing,
+            existing_fetched_at=existing_fetched_at,
+            days=days,
+        )

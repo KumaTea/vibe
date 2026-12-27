@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { DisplayMode, QuotaResponse, ThemePreference } from './types/quota';
-import { buildMockQuota } from './lib/mockData';
+import type { DisplayMode, QuotaResponse, ThemePreference, UsageResponse } from './types/quota';
+import { buildMockQuota, buildMockUsage } from './lib/mockData';
 import { Header } from './components/Header';
 import { WindowedCard } from './components/WindowedCard';
 import { ClaudeCard } from './components/ClaudeCard';
 import { WorkBuddyCard } from './components/WorkBuddyCard';
+import { UsageView } from './components/UsageView';
 
 const SWR_POLL_DELAYS_MS = [2500, 4000, 6000, 8000, 10000];
 const THEME_ORDER: ThemePreference[] = ['system', 'light', 'dark'];
@@ -32,11 +33,15 @@ export function App() {
   const [theme, setTheme] = useState<ThemePreference>(getInitialTheme);
   const [data, setData] = useState<QuotaResponse | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [usageData, setUsageData] = useState<UsageResponse | null>(null);
+  const [usageError, setUsageError] = useState<string | null>(null);
   const [isMock, setIsMock] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const pollTimerRef = useRef<number | null>(null);
   const pollAttemptRef = useRef<number>(0);
+  const usagePollTimerRef = useRef<number | null>(null);
+  const usagePollAttemptRef = useRef<number>(0);
 
   // Sync theme attribute on <html>
   useEffect(() => {
@@ -63,6 +68,13 @@ export function App() {
     if (pollTimerRef.current !== null) {
       window.clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
+    }
+  };
+
+  const clearUsagePollTimer = () => {
+    if (usagePollTimerRef.current !== null) {
+      window.clearTimeout(usagePollTimerRef.current);
+      usagePollTimerRef.current = null;
     }
   };
 
@@ -110,16 +122,75 @@ export function App() {
     }
   }, []);
 
+  const loadUsage = useCallback(async (isFollowUp = false) => {
+    const mockParam = getMockParam();
+    if (mockParam) {
+      setUsageData(buildMockUsage());
+      setIsMock(true);
+      setUsageError(null);
+      setNowMs(Date.now());
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/usage', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const payload = (await res.json()) as UsageResponse;
+      setUsageData(payload);
+      setUsageError(null);
+      setNowMs(Date.now());
+
+      if (payload.cache.refreshing && usagePollAttemptRef.current < SWR_POLL_DELAYS_MS.length) {
+        const delay = SWR_POLL_DELAYS_MS[usagePollAttemptRef.current];
+        usagePollAttemptRef.current += 1;
+        clearUsagePollTimer();
+        usagePollTimerRef.current = window.setTimeout(() => {
+          void loadUsage(true);
+        }, delay);
+      } else if (!payload.cache.refreshing) {
+        usagePollAttemptRef.current = 0;
+      }
+    } catch {
+      if (import.meta.env.DEV && !isFollowUp) {
+        setUsageData(buildMockUsage());
+        setIsMock(true);
+        setUsageError(null);
+        setNowMs(Date.now());
+        return;
+      }
+      setUsageError('无法连接到用量统计服务，请稍后刷新页面重试。');
+    }
+  }, []);
+
   useEffect(() => {
     void loadQuota(false);
-    return () => clearPollTimer();
+    return () => {
+      clearPollTimer();
+      clearUsagePollTimer();
+    };
   }, [loadQuota]);
+
+  useEffect(() => {
+    if (mode === 'usage' && !usageData && !usageError) {
+      void loadUsage(false);
+    }
+  }, [mode, usageData, usageError, loadUsage]);
 
   const cycleTheme = () => {
     setTheme((prev) => THEME_ORDER[(THEME_ORDER.indexOf(prev) + 1) % THEME_ORDER.length]);
   };
 
   const latestSyncedAt = useMemo(() => {
+    if (mode === 'usage' && usageData) {
+      const candidates = [
+        usageData.providers.chatgpt.fetched_at,
+        usageData.providers.gemini.fetched_at,
+        usageData.providers.workbuddy.fetched_at,
+      ].filter((v): v is string => Boolean(v));
+      if (candidates.length > 0) return candidates.sort().at(-1) ?? usageData.generated_at;
+    }
     if (!data) return null;
     const candidates = [
       data.providers.chatgpt.fetched_at,
@@ -128,7 +199,12 @@ export function App() {
     ].filter((v): v is string => Boolean(v));
     if (candidates.length === 0) return data.generated_at;
     return candidates.sort().at(-1) ?? data.generated_at;
-  }, [data]);
+  }, [mode, data, usageData]);
+
+  const isHeaderRefreshing =
+    mode === 'usage'
+      ? (usageData?.cache.refreshing ?? false)
+      : (data?.cache.refreshing ?? false);
 
   return (
     <div className="page-shell">
@@ -139,22 +215,33 @@ export function App() {
           theme={theme}
           onCycleTheme={cycleTheme}
           lastSyncedAt={latestSyncedAt}
-          refreshing={data?.cache.refreshing ?? false}
+          refreshing={isHeaderRefreshing}
           isMock={isMock}
           nowMs={nowMs}
         />
 
-        {mode === 'speed' && (
-          <div className="mode-banner" role="note">
-            <span className="mode-banner-dot" aria-hidden="true" />
-            <span>
-              <strong>使用速度模式</strong>：展示「当前剩余额度% ÷ 剩余重置时间%」。超过
-              <code className="inline-code">100%</code> 表示按均速在重置前不会用完，进度条自动封顶显示满格不溢出。
-            </span>
-          </div>
-        )}
-
-        {fetchError && !data ? (
+        {mode === 'usage' ? (
+          usageError && !usageData ? (
+            <div className="global-error" role="alert">
+              <p>{usageError}</p>
+              <button type="button" className="retry-btn" onClick={() => void loadUsage(false)}>
+                重新加载
+              </button>
+            </div>
+          ) : !usageData ? (
+            <main className="cards-grid" aria-busy="true">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="card card-skeleton">
+                  <div className="skeleton-head" />
+                  <div className="skeleton-bar" />
+                  <div className="skeleton-bar" />
+                </div>
+              ))}
+            </main>
+          ) : (
+            <UsageView usage={usageData} quota={data} nowMs={nowMs} />
+          )
+        ) : fetchError && !data ? (
           <div className="global-error" role="alert">
             <p>{fetchError}</p>
             <button type="button" className="retry-btn" onClick={() => void loadQuota(false)}>
@@ -175,21 +262,29 @@ export function App() {
           <main className="cards-grid">
             <WindowedCard provider={data.providers.chatgpt} mode={mode} nowMs={nowMs} />
             <WindowedCard provider={data.providers.gemini} mode={mode} nowMs={nowMs} />
-            <ClaudeCard provider={data.providers.claude} />
+            <ClaudeCard provider={data.providers.claude} mode={mode} />
             <WorkBuddyCard provider={data.providers.workbuddy} mode={mode} nowMs={nowMs} />
           </main>
         )}
 
-        <footer className="page-footer">
-          <span>按需缓存（SWR）· 无人访问时不主动轮询上游</span>
-          {data && (
-            <span className="tabular-nums">
-              缓存间隔：ChatGPT {Math.round(data.cache.ttls.chatgpt / 60)}m · Gemini{' '}
-              {Math.round(data.cache.ttls.gemini / 60)}m · WorkBuddy{' '}
-              {Math.round(data.cache.ttls.workbuddy / 60)}m
-            </span>
-          )}
-        </footer>
+        {mode === 'usage'
+          ? usageData && (
+              <footer className="page-footer">
+                <span className="tabular-nums">
+                  用量缓存间隔：ChatGPT {Math.round(usageData.cache.ttls.chatgpt / 3600)}h ·
+                  WorkBuddy {Math.round(usageData.cache.ttls.workbuddy / 3600)}h
+                </span>
+              </footer>
+            )
+          : data && (
+              <footer className="page-footer">
+                <span className="tabular-nums">
+                  缓存间隔：ChatGPT {Math.round(data.cache.ttls.chatgpt / 60)}m · Gemini{' '}
+                  {Math.round(data.cache.ttls.gemini / 60)}m · WorkBuddy{' '}
+                  {Math.round(data.cache.ttls.workbuddy / 60)}m
+                </span>
+              </footer>
+            )}
       </div>
     </div>
   );

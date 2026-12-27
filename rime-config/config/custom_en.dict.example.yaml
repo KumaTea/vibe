@@ -1,0 +1,17 @@
+# Rime dictionary
+# encoding: utf-8
+#
+# 自定义英文专有词库模板（重命名为 custom_en.dict.yaml 后放入 %APPDATA%\Rime\）
+# 通过 import_tables 继承万象官方 dicts/en，更新万象不会被覆盖，且保留原 en.userdb 词频记忆。
+# 格式（列之间必须用 Tab 分隔）：词条<Tab>编码(驼峰)<Tab>权重
+# - 编码列写驼峰（如 WorkBuddy），wanxiang_english 会自动派生 5 种大小写打法
+# - 权重参考：一般专有名词 10~50；高频/需置顶可设 100~500
+---
+name: custom_en
+version: "2026-12-20"
+sort: by_weight
+import_tables:
+  - dicts/en
+...
+WorkBuddy	WorkBuddy	500
+CodeBuddy	CodeBuddy	20

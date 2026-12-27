@@ -1,4 +1,4 @@
-export type DisplayMode = 'quota' | 'speed';
+export type DisplayMode = 'quota' | 'speed' | 'usage';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
@@ -123,5 +123,90 @@ export interface QuotaResponse {
     gemini: WindowedProvider;
     claude: ClaudeProvider;
     workbuddy: WorkBuddyProvider;
+  };
+}
+
+export interface DailyUsagePoint {
+  date: string;
+  value: number;
+}
+
+export interface UsageSummaryStats {
+  lifetime_total: number | null;
+  peak_daily: number | null;
+  current_streak_days: number | null;
+  longest_streak_days: number | null;
+}
+
+export interface ActiveUsageProvider {
+  id: 'chatgpt' | 'gemini' | 'workbuddy';
+  name: string;
+  status: 'ok' | 'stale' | 'error';
+  unit: 'tokens' | 'credits';
+  source?: 'local_sync' | 'api';
+  fetched_at: string | null;
+  expires_at: string | null;
+  refreshing: boolean;
+  stale: boolean;
+  error_message: string | null;
+  daily: DailyUsagePoint[];
+  summary?: UsageSummaryStats | null;
+  coverage_start?: string | null;
+}
+
+export interface GeminiUnsupportedUsageProvider {
+  id: 'gemini';
+  name: string;
+  status: 'unsupported';
+  unit: 'tokens';
+  source?: 'unsupported';
+  fetched_at: null;
+  expires_at: null;
+  refreshing: false;
+  stale: false;
+  error_message: null;
+  unsupported_title: string;
+  unsupported_description: string;
+  daily: DailyUsagePoint[];
+}
+
+export type GeminiUsageProvider = ActiveUsageProvider | GeminiUnsupportedUsageProvider;
+
+export interface ClaudeUsageProvider {
+  id: 'claude';
+  name: string;
+  status: 'banned';
+  unit: 'tokens';
+  fetched_at: null;
+  expires_at: null;
+  refreshing: false;
+  stale: false;
+  error_message: string | null;
+  error_title: string;
+  error_description: string;
+  daily: DailyUsagePoint[];
+}
+
+export interface UsageResponse {
+  generated_at: string;
+  window: {
+    timezone: string;
+    end_date: string;
+    card_days: number;
+    summary_days: number;
+  };
+  cache: {
+    refreshing: boolean;
+    next_refresh_at: string | null;
+    ttls: {
+      chatgpt: number;
+      workbuddy: number;
+    };
+  };
+  providers: {
+    chatgpt: ActiveUsageProvider;
+    gemini: GeminiUsageProvider;
+    claude: ClaudeUsageProvider;
+    workbuddy: ActiveUsageProvider;
   };
 }

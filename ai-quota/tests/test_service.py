@@ -11,9 +11,12 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from backend.config import ConfigError, load_settings
 from backend.main import create_app
-from backend.models import BalanceSnapshot, BonusCredits, LedgerSnapshot, MonthlyBase, Window, WindowedSnapshot, utc_string
+from backend.models import (
+    BalanceSnapshot, BonusCredits, DailyUsageSnapshot, LedgerSnapshot, MonthlyBase,
+    UsageSummary, Window, WindowedSnapshot, utc_string,
+)
 from backend.providers import chatgpt, gemini, workbuddy
-from backend.providers.common import DISABLED, SIGN_IN, UNAVAILABLE, SignInRequired
+from backend.providers.common import DISABLED, SIGN_IN, UNAVAILABLE, USAGE_UNAVAILABLE, SignInRequired
 from conftest import ROOT
 
 
@@ -49,9 +52,9 @@ def snapshots(total_usage=28):
     }
 
 
-def make_app(config, clock, fetchers, dist=None):
+def make_app(config, clock, fetchers, dist=None, usage_fetchers=None):
     return create_app(config, now=lambda: clock.now, elapsed=lambda: clock.elapsed, fetchers=fetchers,
-                      **({"dist": dist} if dist is not None else {}))
+                      usage_fetchers=usage_fetchers, **({"dist": dist} if dist is not None else {}))
 
 
 def fake_fetchers(values, calls, gate=None):
@@ -110,7 +113,7 @@ def test_schema_swr_concurrency_and_independent_ledger(config, total_usage, aver
                 assert usage["daily_avg_credits"] == average and usage["estimated_days_remaining"] == days
                 assert calls == dict.fromkeys(SOURCES, 1)
                 gate.clear()
-                clock.advance(600)
+                clock.advance(900)
                 await asyncio.sleep(0)
                 assert calls == dict.fromkeys(SOURCES, 1)
                 requests = [client.get("/api/quota?force=1") for _ in range(30)]
@@ -122,12 +125,12 @@ def test_schema_swr_concurrency_and_independent_ledger(config, total_usage, aver
                     assert expired["providers"]["chatgpt"]["windows"][0]["remaining_pct"] == 42
                     assert expired["providers"]["workbuddy"]["refreshing"]
                     assert not expired["providers"]["workbuddy"]["usage_refreshing"]
-                assert calls == dict(chatgpt=2, gemini=2, workbuddy=2, workbuddy_usage=1)
+                assert calls == dict(chatgpt=2, gemini=1, workbuddy=2, workbuddy_usage=1)
                 gate.set()
                 await app.state.quota_cache.close()
                 for _ in range(5):
                     assert not validate(await client.get("/api/quota?force=1"))["cache"]["refreshing"]
-                assert calls == dict(chatgpt=2, gemini=2, workbuddy=2, workbuddy_usage=1)
+                assert calls == dict(chatgpt=2, gemini=1, workbuddy=2, workbuddy_usage=1)
             finally:
                 gate.set()
     asyncio.run(run())
@@ -223,7 +226,7 @@ def test_redaction_disk_and_warm_restart(config, caplog):
             warm = validate(await client.get("/api/quota"))
             assert warm == success.json()
             assert calls == dict.fromkeys(SOURCES, 1)
-            clock.advance(600)
+            clock.advance(1800)
             for key in SOURCES:
                 data[key] = RuntimeError(str(private))
             await client.get("/api/quota")
@@ -277,3 +280,113 @@ def test_config_errors_and_timezone(monkeypatch, tmp_path):
     settings["providers"]["workbuddy"]["cycle_timezone"] = "Asia/Shanghai"
     path.write_text(json.dumps(settings), encoding="utf-8")
     assert load_settings().providers.workbuddy.cycle_timezone == "Asia/Shanghai"
+
+
+def test_usage_endpoint_daily_rate_limit_and_persistence(config):
+    usage_calls = Counter()
+    quota_calls = Counter()
+
+    async def fetch_cg():
+        usage_calls["chatgpt"] += 1
+        return DailyUsageSnapshot(
+            unit="tokens",
+            daily={"2026-12-08": 5000000.0, "2026-12-07": 2000000.0},
+            summary=UsageSummary(lifetime_total=7000000.0, peak_daily=5000000.0, current_streak_days=2),
+        )
+
+    async def fetch_wb(existing, fetched_at):
+        usage_calls["workbuddy"] += 1
+        return DailyUsageSnapshot(
+            unit="credits",
+            daily={"2026-12-08": 42.5},
+            coverage_start="2026-09-10",
+        )
+
+    usage_fetchers = {"chatgpt": fetch_cg, "workbuddy": fetch_wb}
+
+    async def run():
+        clock = Clock()
+        app = make_app(config, clock, fake_fetchers(snapshots(), quota_calls), usage_fetchers=usage_fetchers)
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+        ) as client:
+            # Quota requests never trigger daily usage fetches
+            await client.get("/api/quota")
+            await app.state.quota_cache.close()
+            assert not usage_calls
+
+            cold = (await client.get("/api/usage")).json()
+            assert cold["cache"]["refreshing"]
+            assert cold["providers"]["gemini"]["status"] == "unsupported"
+            assert cold["providers"]["claude"]["status"] == "banned"
+            await app.state.usage_cache.close()
+
+            fresh = (await client.get("/api/usage")).json()
+            assert not fresh["cache"]["refreshing"]
+            assert fresh["providers"]["chatgpt"]["status"] == "ok"
+            assert fresh["providers"]["chatgpt"]["daily"] == [
+                {"date": "2026-12-07", "value": 2000000},
+                {"date": "2026-12-08", "value": 5000000},
+            ]
+            assert fresh["providers"]["workbuddy"]["daily"] == [{"date": "2026-12-08", "value": 42.5}]
+            assert usage_calls == {"chatgpt": 1, "workbuddy": 1}
+
+            # Within 24h (86400s), repeated calls never refetch
+            clock.advance(86399)
+            again = (await client.get("/api/usage")).json()
+            assert not again["cache"]["refreshing"]
+            assert usage_calls == {"chatgpt": 1, "workbuddy": 1}
+
+        # Warm restart before 24h preserves disk cache and does not refetch
+        restart = make_app(config, clock, fake_fetchers(snapshots(), quota_calls), usage_fetchers=usage_fetchers)
+        async with restart.router.lifespan_context(restart), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=restart), base_url="http://testserver",
+        ) as client:
+            warm = (await client.get("/api/usage")).json()
+            assert not warm["cache"]["refreshing"]
+            assert warm["providers"]["chatgpt"]["status"] == "ok"
+            assert usage_calls == {"chatgpt": 1, "workbuddy": 1}
+
+            # After 24h elapses, triggers refresh once
+            clock.advance(1)
+            expired = (await client.get("/api/usage")).json()
+            assert expired["cache"]["refreshing"]
+            await restart.state.usage_cache.close()
+            assert usage_calls == {"chatgpt": 2, "workbuddy": 2}
+
+            # Hot-reloading Gemini manual usage JSON immediately switches Gemini to ok
+            manual_path = config.providers.gemini.usage_manual_path
+            manual_path.parent.mkdir(parents=True, exist_ok=True)
+            manual_path.write_text(json.dumps({
+                "schema_version": 1,
+                "unit": "tokens",
+                "timezone": "Asia/Shanghai",
+                "synced_at": "2026-12-08T05:00:00Z",
+                "daily": {"2026-12-08": 12345678, "2026-12-07": 4500000},
+                "private_ignored": "should-never-appear",
+            }), encoding="utf-8")
+            with_gem = (await client.get("/api/usage")).json()
+            assert "should-never-appear" not in json.dumps(with_gem)
+            gem = with_gem["providers"]["gemini"]
+            assert gem["status"] == "ok" and gem["source"] == "local_sync"
+            assert gem["fetched_at"] == "2026-12-08T05:00:00Z"
+            assert gem["daily"] == [
+                {"date": "2026-12-07", "value": 4500000},
+                {"date": "2026-12-08", "value": 12345678},
+            ]
+
+            # Claude archive keeps banned status while supplying historical daily tokens for combined view
+            claude_path = config.providers.claude.usage_archive_path
+            claude_path.write_text(json.dumps({
+                "schema_version": 1,
+                "unit": "tokens",
+                "timezone": "Asia/Shanghai",
+                "synced_at": "2026-12-08T05:00:00Z",
+                "daily": {"2026-11-12": 24000000},
+            }), encoding="utf-8")
+            with_claude = (await client.get("/api/usage")).json()
+            cl = with_claude["providers"]["claude"]
+            assert cl["status"] == "banned" and cl["fetched_at"] is None
+            assert cl["daily"] == [{"date": "2026-11-12", "value": 24000000}]
+
+    asyncio.run(run())

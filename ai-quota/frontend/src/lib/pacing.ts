@@ -74,29 +74,30 @@ export function computeLivePacing(
 
 export type Tone = 'ample' | 'steady' | 'warn' | 'danger' | 'neutral';
 
-export function quotaTone(remainingPct: number | null): Tone {
-  if (remainingPct === null) return 'neutral';
-  if (remainingPct >= 50) return 'ample';
-  if (remainingPct >= 20) return 'warn';
+export function percentTone(pct: number | null): Tone {
+  if (pct === null || !Number.isFinite(pct)) return 'neutral';
+  if (pct >= 50) return 'ample';
+  if (pct >= 20) return 'warn';
   return 'danger';
+}
+
+export function quotaTone(remainingPct: number | null): Tone {
+  return percentTone(remainingPct);
 }
 
 export function pacingTone(pacing: PacingInfo): Tone {
   if (pacing.state === 'unavailable') return 'neutral';
   if (pacing.state === 'resetting') return 'ample';
   if (pacing.ratio === null) return 'neutral';
-  if (pacing.ratio >= 1.0) return 'ample';
-  if (pacing.ratio >= 0.7) return 'steady';
-  if (pacing.ratio >= 0.4) return 'warn';
-  return 'danger';
+  return percentTone(pacing.ratio * 100);
 }
 
 export function pacingVerdict(pacing: PacingInfo): string {
   if (pacing.state === 'resetting') return '即将重置';
   if (pacing.state === 'unavailable' || pacing.ratio === null) return '暂无数据';
   if (pacing.ratio >= 1.0) return '充裕';
-  if (pacing.ratio >= 0.7) return '稳健';
-  if (pacing.ratio >= 0.4) return '偏快';
+  if (pacing.ratio >= 0.5) return '稳健';
+  if (pacing.ratio >= 0.2) return '偏快';
   return '紧张';
 }
 

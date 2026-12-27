@@ -6,9 +6,10 @@ from pathlib import Path
 
 
 UNAVAILABLE = "Quota temporarily unavailable."
+USAGE_UNAVAILABLE = "Usage temporarily unavailable."
 SIGN_IN = "Sign-in required."
 DISABLED = "Source disabled."
-SAFE_ERRORS = frozenset({UNAVAILABLE, SIGN_IN, DISABLED})
+SAFE_ERRORS = frozenset({UNAVAILABLE, USAGE_UNAVAILABLE, SIGN_IN, DISABLED})
 
 
 class SignInRequired(Exception):

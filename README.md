@@ -16,7 +16,10 @@ Vibe Coding 小项目合集。
 
 ## 项目列表
 
-- [`ladis-ups-daemon`](ladis-ups-daemon/): 雷迪司 (LADIS) UPS, 改写原版 Java 的 ViewPower 监控后端，使用 Rust 轻量替代，内存占用从 1.4GB 降至 0.4MB
-- [`xhs-bot`](xhs-bot/): 小红书私信转发机器人 (当前只转发至 Telegram), Chrome CDP + WebSocket
-- [`ai-quota`](ai-quota/): AI Harness 额度看板, ChatGPT / Gemini / ~Claude~ / WorkBuddy, 以及消耗速度
+从新到旧排序
+
+- [`rime-config`](rime-config/): Rime 小狼毫 (Weasel) + 万象拼音按键防劫持、0单字模式、个人输入习惯
 - [`HarnessCleaner`](HarnessCleaner/): 复刻 [WorkBuddyGuard](https://www.zhihu.com/question/2049048570800628238/answer/2094473935928686448) 的文件关联净化工具
+- [`ai-quota`](ai-quota/): AI Harness 额度看板, ChatGPT / Gemini / ~Claude~ / WorkBuddy, 以及消耗速度
+- [`xhs-bot`](xhs-bot/): 小红书私信转发机器人 (当前只转发至 Telegram), Chrome CDP + WebSocket
+- [`ladis-ups-daemon`](ladis-ups-daemon/): 雷迪司 (LADIS) UPS, 改写原版 Java 的 ViewPower 监控后端，使用 Rust 轻量替代，内存占用从 1.4GB 降至 0.4MB

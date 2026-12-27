@@ -54,7 +54,7 @@ export function Header({
       <div className="topbar-right">
         <div className="mode-switch" role="tablist" aria-label="显示模式切换">
           <span
-            className={`mode-switch-thumb ${mode === 'speed' ? 'is-right' : ''}`}
+            className={`mode-switch-thumb pos-${mode === 'quota' ? 0 : mode === 'speed' ? 1 : 2}`}
             aria-hidden="true"
           />
           <button
@@ -74,6 +74,15 @@ export function Header({
             onClick={() => onModeChange('speed')}
           >
             使用速度
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'usage'}
+            className={`mode-btn ${mode === 'usage' ? 'is-active' : ''}`}
+            onClick={() => onModeChange('usage')}
+          >
+            使用情况
           </button>
         </div>
 

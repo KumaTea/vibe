@@ -1,0 +1,4 @@
+# 让 wanxiang_english 编译使用自定义英文词库 custom_en（内部已 import_tables: dicts/en）
+patch:
+  translator/dictionary: custom_en
+  translator/prism: custom_en

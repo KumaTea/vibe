@@ -1,5 +1,6 @@
-import type { QuotaResponse } from '../types/quota';
+import type { QuotaResponse, UsageResponse } from '../types/quota';
 import { computeLivePacing } from './pacing';
+import { buildDateRange } from './usage';
 
 /**
  * Mock fixtures strictly matching plan/api-contract.md and Phase 0 real probe shapes.
@@ -24,7 +25,7 @@ export function buildMockQuota(variant: 'live-sample' | 'edge' = 'live-sample'):
       cache: {
         refreshing: true,
         next_refresh_at: iso(240),
-        ttls: { chatgpt: 300, gemini: 600, workbuddy: 300, workbuddy_usage: 1800 },
+        ttls: { chatgpt: 900, gemini: 1800, workbuddy: 900, workbuddy_usage: 1800 },
       },
       providers: {
         chatgpt: {
@@ -283,6 +284,112 @@ export function buildMockQuota(variant: 'live-sample' | 'edge' = 'live-sample'):
           stale: false,
         },
         usage_refreshing: false,
+      },
+    },
+  };
+}
+
+export function buildMockUsage(): UsageResponse {
+  const now = new Date();
+  const iso = (offsetSec: number) => new Date(now.getTime() + offsetSec * 1000).toISOString();
+  const endDate = now.toISOString().slice(0, 10);
+  const dates = buildDateRange(endDate, 365);
+
+  const chatgptDaily = dates
+    .map((date, i) => {
+      const wave = (i * 17 + 5) % 11;
+      if (wave < 4) return null;
+      const tokens =
+        i === dates.length - 6
+          ? 98_400_000
+          : Math.round(((wave - 3) * 2_800_000) + ((i * 733_123) % 4_500_000));
+      return { date, value: tokens };
+    })
+    .filter((x): x is { date: string; value: number } => x !== null);
+
+  const workbuddyDaily = dates
+    .map((date, i) => {
+      if (i < 290) return null;
+      const wave = (i * 13 + 3) % 9;
+      if (wave < 3) return null;
+      const credits = Number((((wave - 2) * 22.5) + ((i * 19) % 35)).toFixed(2));
+      return { date, value: credits };
+    })
+    .filter((x): x is { date: string; value: number } => x !== null);
+
+  return {
+    generated_at: iso(0),
+    window: {
+      timezone: 'Asia/Shanghai',
+      end_date: endDate,
+      card_days: 30,
+      summary_days: 365,
+    },
+    cache: {
+      refreshing: false,
+      next_refresh_at: iso(86400),
+      ttls: { chatgpt: 86400, workbuddy: 86400 },
+    },
+    providers: {
+      chatgpt: {
+        id: 'chatgpt',
+        name: 'ChatGPT',
+        status: 'ok',
+        unit: 'tokens',
+        fetched_at: iso(-1800),
+        expires_at: iso(84600),
+        refreshing: false,
+        stale: false,
+        error_message: null,
+        daily: chatgptDaily,
+        summary: {
+          lifetime_total: 826_414_638,
+          peak_daily: 101_871_016,
+          current_streak_days: 4,
+          longest_streak_days: 17,
+        },
+      },
+      gemini: {
+        id: 'gemini',
+        name: 'Gemini',
+        status: 'unsupported',
+        unit: 'tokens',
+        fetched_at: null,
+        expires_at: null,
+        refreshing: false,
+        stale: false,
+        error_message: null,
+        unsupported_title: '暂不支持历史用量查询',
+        unsupported_description:
+          'Antigravity 官方 CLI（/usage）仅返回当前剩余额度，暂未提供账号级每日 token 历史接口。',
+        daily: [],
+      },
+      claude: {
+        id: 'claude',
+        name: 'Claude',
+        status: 'banned',
+        unit: 'tokens',
+        fetched_at: null,
+        expires_at: null,
+        refreshing: false,
+        stale: false,
+        error_message: '账号已被封禁',
+        error_title: '账号已被封禁',
+        error_description: '当前 Claude 账号已停用，无法获取额度信息。',
+        daily: [],
+      },
+      workbuddy: {
+        id: 'workbuddy',
+        name: 'WorkBuddy',
+        status: 'ok',
+        unit: 'credits',
+        fetched_at: iso(-1800),
+        expires_at: iso(84600),
+        refreshing: false,
+        stale: false,
+        error_message: null,
+        coverage_start: dates[0],
+        daily: workbuddyDaily,
       },
     },
   };

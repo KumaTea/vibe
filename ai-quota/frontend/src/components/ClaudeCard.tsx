@@ -1,11 +1,13 @@
-import type { ClaudeProvider } from '../types/quota';
+import type { ClaudeProvider, DisplayMode } from '../types/quota';
 import { BanShieldIcon, ClaudeIcon } from './Icons';
 
 interface ClaudeCardProps {
-  provider: ClaudeProvider;
+  provider: Pick<ClaudeProvider, 'name' | 'error_title' | 'error_description'>;
+  mode?: DisplayMode;
 }
 
-export function ClaudeCard({ provider }: ClaudeCardProps) {
+export function ClaudeCard({ provider, mode = 'quota' }: ClaudeCardProps) {
+  const isUsage = mode === 'usage';
   return (
     <section className="card card-claude" aria-label="Claude 状态卡片">
       <div className="card-head">
@@ -41,19 +43,19 @@ export function ClaudeCard({ provider }: ClaudeCardProps) {
 
         <div className="banned-specs">
           <div className="spec-item">
-            <span className="spec-k">5 小时额度</span>
+            <span className="spec-k">{isUsage ? '近 30 天用量' : '5 小时额度'}</span>
             <span className="spec-v">不可用</span>
           </div>
           <div className="spec-item">
-            <span className="spec-k">周额度</span>
-            <span className="spec-v">不可用</span>
+            <span className="spec-k">{isUsage ? '汇总统计' : '周额度'}</span>
+            <span className="spec-v">{isUsage ? '不计入' : '不可用'}</span>
           </div>
         </div>
       </div>
 
       <div className="card-foot">
         <span className="foot-label">账号状态</span>
-        <span className="foot-age">无法获取</span>
+        <span className="foot-age">永不更新</span>
       </div>
     </section>
   );

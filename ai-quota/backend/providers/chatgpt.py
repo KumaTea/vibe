@@ -2,7 +2,10 @@ import asyncio
 import json
 from datetime import UTC, datetime
 
-from backend.models import CHATGPT_PLANS, WINDOWS, Window, WindowedSnapshot, clamp_percent, numeric, utc_string
+from backend.models import (
+    CHATGPT_PLANS, WINDOWS, DailyUsageSnapshot, UsageSummary, Window, WindowedSnapshot,
+    clamp_percent, numeric, parse_calendar_date, utc_string,
+)
 from backend.providers.common import SignInRequired, cli
 
 
@@ -69,6 +72,43 @@ def normalize(limits: dict, account: dict) -> WindowedSnapshot:
     return WindowedSnapshot(windows=windows, plan_name=plan)
 
 
+def normalize_usage(payload: dict) -> DailyUsageSnapshot:
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Codex usage payload")
+    daily: dict[str, float] = {}
+    buckets = payload.get("dailyUsageBuckets")
+    if buckets is not None:
+        if not isinstance(buckets, list):
+            raise ValueError("Invalid Codex dailyUsageBuckets")
+        for item in buckets:
+            if not isinstance(item, dict):
+                continue
+            day = parse_calendar_date(item.get("startDate"))
+            tokens = numeric(item.get("tokens"))
+            if day is None or tokens is None or tokens < 0:
+                continue
+            if tokens > 0:
+                daily[day] = daily.get(day, 0.0) + tokens
+    raw_summary = payload.get("summary")
+    summary = None
+    if isinstance(raw_summary, dict):
+        def _nonneg_float(key: str) -> float | None:
+            val = numeric(raw_summary.get(key))
+            return val if val is not None and val >= 0 else None
+
+        def _nonneg_int(key: str) -> int | None:
+            val = raw_summary.get(key)
+            return val if type(val) is int and val >= 0 else None
+
+        summary = UsageSummary(
+            lifetime_total=_nonneg_float("lifetimeTokens"),
+            peak_daily=_nonneg_float("peakDailyTokens"),
+            current_streak_days=_nonneg_int("currentStreakDays"),
+            longest_streak_days=_nonneg_int("longestStreakDays"),
+        )
+    return DailyUsageSnapshot(unit="tokens", daily=daily, summary=summary)
+
+
 async def fetch() -> WindowedSnapshot:
     async with asyncio.timeout(15), cli("codex", "app-server", "--listen", "stdio://") as process:
         rpc = CodexRPC(process)
@@ -78,3 +118,14 @@ async def fetch() -> WindowedSnapshot:
         if account.get("requiresOpenaiAuth") is True and account.get("account") is None:
             raise SignInRequired
         return normalize(await rpc.request("account/rateLimits/read"), account)
+
+
+async def fetch_usage() -> DailyUsageSnapshot:
+    async with asyncio.timeout(20), cli("codex", "app-server", "--listen", "stdio://") as process:
+        rpc = CodexRPC(process)
+        await rpc.request("initialize", {"clientInfo": {"name": "ai-quota", "version": "0.1.0"}})
+        await rpc.send({"method": "initialized"})
+        account = await rpc.request("account/read", {"refreshToken": False})
+        if account.get("requiresOpenaiAuth") is True and account.get("account") is None:
+            raise SignInRequired
+        return normalize_usage(await rpc.request("account/usage/read", {}))

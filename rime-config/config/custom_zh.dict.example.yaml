@@ -1,0 +1,13 @@
+# Rime dictionary
+# encoding: utf-8
+#
+# 自定义中文固定词库模板（重命名为 custom_zh.dict.yaml 后放入 %APPDATA%\Rime\）
+# 挂载方式：在 wanxiang.custom.yaml 的 translator/packs/+ 下加入 custom_zh。
+# 格式（列之间必须用 Tab 分隔）：词条<Tab>带声调拼音(空格分隔)<Tab>权重
+# 注意：不要把英文词放入本词典（会被双拼规则拆解），英文专有词请放入 custom_en.dict.yaml。
+---
+name: custom_zh
+version: "2026-12-20"
+sort: by_weight
+...
+示例专词	shì lì zhuān cí	1000
