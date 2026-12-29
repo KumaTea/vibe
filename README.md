@@ -18,6 +18,9 @@ Vibe Coding 小项目合集。
 
 从新到旧排序
 
+- [`chn-trace`](chn-trace/): 全国点亮角落 <a href="https://s.kmtea.eu/gemini/chn-trace/" target="_blank">地图</a>
+- [`harness-mover`](harness-mover/): Harness 项目与会话数据库迁移工具，支持 Codex / Antigravity / WorkBuddy
+- [`harness-export`](harness-export/): Harness 本地会话历史导出
 - [`rime-config`](rime-config/): Rime 小狼毫 (Weasel) + 万象拼音按键防劫持、0单字模式、个人输入习惯
 - [`HarnessCleaner`](HarnessCleaner/): 复刻 [WorkBuddyGuard](https://www.zhihu.com/question/2049048570800628238/answer/2094473935928686448) 的文件关联净化工具
 - [`ai-quota`](ai-quota/): AI Harness 额度看板, ChatGPT / Gemini / ~Claude~ / WorkBuddy, 以及消耗速度

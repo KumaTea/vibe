@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.local.json
+redact-rules.local.json
+HANDOFF.md

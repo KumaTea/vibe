@@ -8,3 +8,4 @@ dist/
 *.user
 *.suo
 user/
+scripts/remote-build.ps1

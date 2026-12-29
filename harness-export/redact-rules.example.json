@@ -1,0 +1,32 @@
+{
+  "_comment": "复制为同目录 redact-rules.local.json（已加入 .gitignore，不入库）并按需填写私有敏感规则",
+  "regexes": [
+    {
+      "name": "private_domain",
+      "pattern": "(?:[A-Za-z0-9-]+\\.)*private\\.example\\.com",
+      "replacement": "[REDACTED]",
+      "flags": "i"
+    },
+    {
+      "name": "win_user_home",
+      "pattern": "C:[\\\\/]Users[\\\\/]alice(?:[\\\\/][^\\s`\"'<>\\)\\]]*)?",
+      "replacement": "[REDACTED]",
+      "flags": "i"
+    },
+    {
+      "name": "lan_host",
+      "pattern": "(?<![A-Za-z0-9])my-homelab-host(?![A-Za-z0-9])",
+      "replacement": "[REDACTED]",
+      "flags": "i"
+    }
+  ],
+  "literals": [
+    {
+      "name": "local_username",
+      "text": "alice",
+      "replacement": "[REDACTED]",
+      "word_boundary": true,
+      "ignore_case": true
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+# 网页与个人足迹 CSV 另行部署至静态站（GitHub Pages），本仓不重复追踪
+/index.html
+/web/
+data/*.csv
+
+# 原始采集截图、OCR 缓存、调试产物与参考截图（含个人设备界面与大体积图片）
+raw/
+debug/
+reference/
+
+# 已打包归档与上游大体积原始区划表（PROCESS.md 已记录上游链接与 SHA-256）
+amap-data.zip
+*.zip
+*.7z
+*.tar.gz
+area.csv
+divisions.json
+
+# 本地环境变量 / 可选地图 API Key 配置
+.env
+.env.local
+*.local.json
+
+# Python / Node / 系统缓存
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+dist/
+.DS_Store
+Thumbs.db
