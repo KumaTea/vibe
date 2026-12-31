@@ -1,0 +1,47 @@
+[
+  [
+    {
+      "title": "示例分类一（如：政策法规）",
+      "chapter_id": "10001",
+      "count": "20",
+      "children": [
+        {
+          "title": "1.示例章节一",
+          "chapter_id": "1000101",
+          "count": "20",
+          "children": []
+        }
+      ]
+    }
+  ],
+  [
+    {
+      "title": "示例分类二（如：专业基础）",
+      "chapter_id": "10002",
+      "count": "150",
+      "children": [
+        {
+          "title": "1.示例专业章节（一）",
+          "chapter_id": "1000201",
+          "count": "150",
+          "children": []
+        }
+      ]
+    }
+  ],
+  [
+    {
+      "title": "示例分类三（如：基本技能）",
+      "chapter_id": "10003",
+      "count": "28",
+      "children": [
+        {
+          "title": "1.示例技能章节",
+          "chapter_id": "1000301",
+          "count": "28",
+          "children": []
+        }
+      ]
+    }
+  ]
+]

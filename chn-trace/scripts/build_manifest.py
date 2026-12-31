@@ -34,6 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_CSV = ROOT / "data" / "角落明细.csv"
+EXCLUDES_TXT = ROOT / "excludes.txt"
 OUT_MANIFEST = ROOT / "web" / "manifest.json"
 OUT_HD = ROOT / "web" / "corners-hd.txt"
 OUT_LOSSLESS = ROOT / "web" / "corners-lossless.txt"
@@ -869,6 +870,46 @@ def build_cities_asset(rows: list[dict]) -> dict:
     return {"v": 1, "scale": QUANT_SCALE, "cities": city_entries}
 
 
+def load_excludes(path: Path = EXCLUDES_TXT) -> list[dict]:
+    """Load persistent semantic exclusion rules (city, county, name, date) that survive re-exports."""
+    if not path.exists():
+        return []
+    rules: list[dict] = []
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(maxsplit=4)
+        if len(parts) < 4:
+            continue
+        city, county, name, date = parts[:4]
+        reason = parts[4] if len(parts) > 4 else ""
+        rules.append(
+            {
+                "city": city,
+                "county": county,
+                "name": name,
+                "date": date,
+                "reason": reason,
+            }
+        )
+    return rules
+
+
+def is_row_excluded(row: dict, rules: list[dict]) -> bool:
+    for rule in rules:
+        if rule["city"] != "*" and row["高德城市"] != rule["city"]:
+            continue
+        if rule["county"] != "*" and row["县区归组"] != rule["county"]:
+            continue
+        if rule["name"] != "*" and row["高德角落"] != rule["name"]:
+            continue
+        if rule["date"] != "*" and row["点亮日期"] != rule["date"]:
+            continue
+        return True
+    return False
+
+
 def build_manifest_dict(
     rows: list[dict],
     entries: dict[str, dict],
@@ -876,6 +917,8 @@ def build_manifest_dict(
     county_bundles: dict[tuple[str, str, str], str],
     size_by_path: dict[str, int],
     overlap_report: dict | None = None,
+    excludes: list[dict] | None = None,
+    excluded_count: int = 0,
 ) -> dict:
     """Assemble web/manifest.json with size-aware county bundling."""
     county_hits: dict[tuple[str, str, str], list[str]] = defaultdict(list)
@@ -912,6 +955,8 @@ def build_manifest_dict(
 
     stats = {
         "total": len(rows),
+        "rawTotal": len(rows) + excluded_count,
+        "excluded": excluded_count,
         "repo": sum(1 for v in entries.values() if v["src"] == "repo"),
         "hk": sum(1 for v in entries.values() if v["src"] == "hk"),
         "osm": sum(1 for v in entries.values() if v["src"] == "osm"),
@@ -924,12 +969,13 @@ def build_manifest_dict(
         stats["overlaps"] = overlap_report
 
     return {
-        "version": 3,
+        "version": 4,
         "repoBase": REPO_BASE,
         "repoFallback": REPO_FALLBACK,
         "hkUrl": HK_URL,
         "hkCoord": "gcj02",
         "overpassUrls": OVERPASS_URLS,
+        "excludes": excludes or [],
         "stats": stats,
         "bundles": bundles,
         "items": compact_items,
@@ -969,7 +1015,20 @@ def main() -> None:
             by_pc_stem[(prov, city, stem(town))].append((county, town, p))
 
     with DATA_CSV.open(encoding="utf-8-sig", newline="") as f:
-        rows = list(csv.DictReader(f))
+        raw_rows = list(csv.DictReader(f))
+    exclude_rules = load_excludes()
+    rows: list[dict] = []
+    excluded_rows: list[dict] = []
+    for r in raw_rows:
+        if is_row_excluded(r, exclude_rules):
+            excluded_rows.append(r)
+        else:
+            rows.append(r)
+    if excluded_rows:
+        print(
+            f"Excluded {len(excluded_rows)} record(s) via {EXCLUDES_TXT.name}: "
+            + ", ".join(f"{r['编号']}({r['高德城市']}/{r['高德角落']} {r['点亮日期']})" for r in excluded_rows)
+        )
     rows_by_id = {r["编号"]: r for r in rows}
 
     entries: dict[str, dict] = {}
@@ -1059,7 +1118,15 @@ def main() -> None:
             still_missing.append(r)
 
     OUT_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
-    manifest = build_manifest_dict(rows, entries, still_missing, county_bundles, size_by_path)
+    manifest = build_manifest_dict(
+        rows,
+        entries,
+        still_missing,
+        county_bundles,
+        size_by_path,
+        excludes=exclude_rules,
+        excluded_count=len(excluded_rows),
+    )
 
     if args.manifest_only:
         OUT_MANIFEST.write_text(
@@ -1075,7 +1142,14 @@ def main() -> None:
 
     # Rebuild manifest with upgraded OSM entries & overlap audit stats
     manifest = build_manifest_dict(
-        rows, entries, still_missing, county_bundles, size_by_path, overlap_report=overlap_report
+        rows,
+        entries,
+        still_missing,
+        county_bundles,
+        size_by_path,
+        overlap_report=overlap_report,
+        excludes=exclude_rules,
+        excluded_count=len(excluded_rows),
     )
     OUT_MANIFEST.write_text(
         json.dumps(manifest, ensure_ascii=False, separators=(",", ":")),

@@ -13,6 +13,7 @@
     python agy.py -u                   # 只导用户消息
     python agy.py --full               # 附带思考、工具调用与系统消息
     python agy.py --all                # 导出全部工作区
+    python agy.py --subagents          # 包含子代理会话（默认跳过）
 """
 
 from __future__ import annotations
@@ -91,10 +92,16 @@ def _load_summaries(data_dir: Path) -> dict[str, dict]:
     out: dict[str, dict] = {}
     try:
         conn = open_sqlite_ro(db, prefix="agyexport-")
-        cols = [
+        wanted = [
             "conversation_id", "title", "preview", "step_count",
             "last_modified_time", "workspace_uris", "status", "last_user_input_time",
+            "parent_conversation_id", "nesting_depth", "agent_name",
         ]
+        avail = {r[1] for r in conn.execute("pragma table_info(conversation_summaries)")}
+        cols = [c for c in wanted if c in avail]
+        if "conversation_id" not in cols:
+            conn.close()
+            return {}
         for row in conn.execute(f"select {','.join(cols)} from conversation_summaries"):
             d = dict(zip(cols, row))
             try:
@@ -104,11 +111,22 @@ def _load_summaries(data_dir: Path) -> dict[str, dict]:
             d["workspaces"] = [w for w in (_decode_workspace_uri(u) for u in uris) if w]
             d["title"] = (d.get("title") or "").strip()
             d["preview"] = (d.get("preview") or "").strip()
+            d["parent_conversation_id"] = (d.get("parent_conversation_id") or "").strip()
+            d["nesting_depth"] = int(d.get("nesting_depth") or 0)
+            d["agent_name"] = (d.get("agent_name") or "").strip()
             out[d["conversation_id"]] = d
         conn.close()
     except sqlite3.Error:
         pass
     return out
+
+
+def _is_subagent(meta: dict) -> bool:
+    return bool(
+        meta.get("parent_conversation_id")
+        or (meta.get("nesting_depth") or 0) > 0
+        or meta.get("agent_name")
+    )
 
 
 def _read_transcript(data_dir: Path, conv_id: str) -> list[dict]:
@@ -238,13 +256,21 @@ def _build_session(cid: str, meta: dict, records: list[dict]) -> Session:
 
     title = meta.get("title") or ""
     preview = meta.get("preview") or ""
+    agent_name = meta.get("agent_name") or ""
+    parent_id = meta.get("parent_conversation_id") or ""
+    is_sub = _is_subagent(meta)
     notes: list[str] = []
+    if is_sub:
+        notes.append(f"子代理: `{agent_name}`" if agent_name else "类型: 子代理")
+        if parent_id:
+            notes.append(f"parent: `{parent_id[:12]}`")
     if fallback:
         notes.append("⚠ 该会话的 brain 轨迹缺失，正文取自全文索引分块，可能不完整")
 
+    fallback_title = f"子代理 ({agent_name})" if agent_name else ("子代理" if is_sub else "")
     return Session(
         id=cid,
-        title=title or preview,
+        title=title or preview or fallback_title,
         original_title=preview,
         created=created,
         updated=updated,
@@ -262,6 +288,7 @@ def collect(
     include_subfolders: bool = False,
     session_prefix: str | None = None,
     data_dir: Path | None = None,
+    include_subagents: bool = False,
 ) -> list[Session]:
     root = data_dir or DEFAULT_DATA_DIR
     if not root.is_dir():
@@ -272,17 +299,20 @@ def collect(
 
     if session_prefix:
         picked = [i for i in ids if i.startswith(session_prefix)]
-    elif all_workspaces:
-        picked = ids
     else:
-        _, targets, _ = target_path_variants(workspace)
-        picked = [
-            i for i in ids
-            if any(
-                matches_workspace(w, targets, include_subfolders=include_subfolders)
-                for w in (summaries.get(i, {}).get("workspaces") or [])
-            )
-        ]
+        if all_workspaces:
+            picked = ids
+        else:
+            _, targets, _ = target_path_variants(workspace)
+            picked = [
+                i for i in ids
+                if any(
+                    matches_workspace(w, targets, include_subfolders=include_subfolders)
+                    for w in (summaries.get(i, {}).get("workspaces") or [])
+                )
+            ]
+        if not include_subagents:
+            picked = [i for i in picked if not _is_subagent(summaries.get(i, {}))]
 
     if not picked:
         return []
@@ -314,6 +344,7 @@ def main() -> None:
         "导出 Antigravity 会话历史（按会话创建时间排序）。",
         workspace_scoped=True, has_system=True, default_data_dir=DEFAULT_DATA_DIR,
     )
+    ap.add_argument("--subagents", action="store_true", help="包含子代理会话（默认跳过）")
     args = ap.parse_args()
     apply_full_flag(args, has_system=True)
 
@@ -327,6 +358,7 @@ def main() -> None:
         include_subfolders=args.include_subfolders,
         session_prefix=args.session,
         data_dir=data_dir,
+        include_subagents=args.subagents,
     )
     if not sessions:
         if args.session:

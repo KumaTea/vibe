@@ -47,7 +47,7 @@ def main() -> None:
         "--only", default=None,
         help=f"仅导出指定的 harness（逗号分隔，可选：{','.join(ALL_HARNESSES)}）",
     )
-    ap.add_argument("--subagents", action="store_true", help="导出 WorkBuddy 子代理会话")
+    ap.add_argument("--subagents", action="store_true", help="同时导出子代理会话（WorkBuddy / Antigravity / Codex）")
     args = ap.parse_args()
     apply_full_flag(args, has_system=True, has_injected=True)
 
@@ -78,6 +78,7 @@ def main() -> None:
             all_workspaces=args.all,
             include_subfolders=args.include_subfolders,
             session_prefix=args.session,
+            include_subagents=args.subagents,
         ))
 
     if "codex" in enabled:

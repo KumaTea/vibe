@@ -6,6 +6,7 @@
 - 2026-12-30：项目迁入 `vibe/chn-trace` 准备开源；配置 `.gitignore` 隔离原始截图/调试产物/打包文件、上游原始大表以及另行部署至静态站的 `index.html`、`web/` 与 `data/*.csv`（本地保留便于维护），泛化脚本中本机参数；完成在线街道边界索引与极简交互前端（仅 OpenFreeMap 矢量底图、韩/朝地名规范化），已复制至静态站 `gemini/chn-trace/` 供 GitHub Pages 部署。
 - 2026-12-30（优化）：核实全 15 个内地省级区域 `rooma1989/china_geo_data` 与 OpenFreeMap 均为纯 WGS-84（0–25m 内对齐），而阿里云 DataV（香港 18 区与城市轮廓）为 GCJ-02 且在线因公网 Referer 返回 403；在 `build_manifest.py` 与 `web/geo-loader.js` 加入 5 步迭代 `GCJ-02 → WGS-84` 精确纠偏及 DataV `referrerPolicy: 'no-referrer'`；新增静态轻量化 WGS-84 预览 `web/corners-lite.json`（1,302 角落，~115 KB gzip）与 `web/cities.json`（62 城，~53 KB gzip）并新增右上角「街道 / 城市」切换 Toggle。
 - 2026-12-30（重叠消除、流式归档与零重载主题）：在 `scripts/build_manifest.py` 加入词干匹配防碰撞（修复「海淀镇」误绑「海淀街道」）、Shapely `STRtree` 全量空间重叠审计、两轮迭代自动将重叠旧父街道升级为 OSM 拆分后新边界（36 处，含福永/西乡/公明/光明/新华/狮岭/梨园/花乡等）、拓扑差集裁剪残留接缝（39 处）及 `keep_holes=True` 飞地保洞，将全部 45 对重叠双倍高亮清零至 **0 对（≥ 1%）**；移除冗余的两段式 `corners-lite.json`，改以核心城市优先排序的 NDJSON 流式归档 `web/corners-hd.txt`（~11m，524 KB gzip，边下载边渲染，运行时零 DataV/Overpass/jsDelivr 边界请求）及设置中按需开启的 `web/corners-lossless.txt`（~1m 无损，1.15 MB gzip，默认不加载）；将明暗切换改为 `applyBasemapTheme()` 原地 `setPaintProperty()` 更新（实测 0 网络请求、0 闪烁），同步至静态站 `gemini/chn-trace/` 并经实测验证；完成 `chat-export/`（4 段）导出过滤与面向 Agent 的 `README.md` 开源准备。
+- 2026-12-30（异常记录屏蔽）：新增独立语义屏蔽表 `excludes.txt`（按 `高德城市 县区归组 高德角落 点亮日期` 匹配，支持 `*` 通配），屏蔽 `上海市 黄浦区 老西门街道 2022-03-30` 定位漂移误点亮记录而不删改原始 CSV；`build_manifest.py` 与 `web/geo-loader.js` 双层生效，前端展示口径更新为 1,328 条角落 / 1,301 个街道多边形、上海 51 条且首次点亮日修正为 `2024-06-04`，原始 CSV 仍保持 1,329 条以通过 `validate.py --final`。
 
 ## 网页与前端入口
 

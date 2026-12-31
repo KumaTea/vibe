@@ -1,0 +1,21 @@
+# 本地采集产物、题库目录与临时运行数据（严禁提交任何题库正文或抓包凭据）
+data/
+scripts/data/
+chapters.json
+*.jsonl
+*.mitm
+capture/
+pilot/
+
+# 图片、截图与系统缓存
+*.png
+*.jpg
+*.jpeg
+*.webp
+.env
+.env.local
+*.local.json
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
